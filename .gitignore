@@ -52,3 +52,8 @@ app.*.map.json
 
 # Outros
 certs/
+
+# Backups locais
+.dart_tool_backup/
+build_backup/
+.vscode/
