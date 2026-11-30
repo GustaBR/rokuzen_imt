@@ -1,3 +1,4 @@
+
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -23,6 +24,11 @@ class _InicioPageState extends State<InicioPage>
   bool _carregando = false;
   String? _erro;
 
+  // Dados dos pacientes recentes.
+  List<Atendimento> _pacientesRecentes = [];
+  bool _carregandoPacientes = false;
+  String? _erroPacientes;
+
   @override
   void initState() {
     super.initState();
@@ -31,6 +37,7 @@ class _InicioPageState extends State<InicioPage>
 
     _hoje = soData(DateTime.now());
     _carregarAgenda();
+    _carregarPacientesRecentes();
 
     // Verifica a mudança de dia a cada minuto.
     _timerAtualizacaoDia = Timer.periodic(
@@ -53,8 +60,9 @@ class _InicioPageState extends State<InicioPage>
         _dados = null;
       });
 
-      // Busca os atendimentos da nova semana.
+      // Atualiza a agenda e os pacientes recentes.
       _carregarAgenda();
+      _carregarPacientesRecentes();
     }
   }
 
@@ -107,6 +115,75 @@ class _InicioPageState extends State<InicioPage>
     }
   }
 
+  // Busca os três pacientes com atendimentos mais recentes.
+  Future<void> _carregarPacientesRecentes() async {
+    setState(() {
+      _carregandoPacientes = true;
+      _erroPacientes = null;
+    });
+
+    try {
+      // Busca os atendimentos dos últimos 90 dias.
+      final fim = DateTime(
+        _hoje.year,
+        _hoje.month,
+        _hoje.day,
+      ).add(const Duration(days: 1));
+
+      final inicio = fim.subtract(const Duration(days: 90));
+
+      final dados = await _agendaService.buscar(inicio, fim);
+
+      if (!mounted) return;
+
+      // Mantém somente o atendimento mais recente de cada paciente.
+      final Map<String, Atendimento> pacientes = {};
+
+      for (final atendimento in dados.atendimentos) {
+        final id = atendimento.clienteId?.trim();
+
+        // Prioriza o ID. Caso não exista, utiliza o nome.
+        final chave = (id != null && id.isNotEmpty)
+            ? id
+            : atendimento.cliente.trim().toLowerCase();
+
+        final existente = pacientes[chave];
+
+        if (existente == null ||
+            atendimento.inicio.isAfter(existente.inicio)) {
+          pacientes[chave] = atendimento;
+        }
+      }
+
+      // Ordena do atendimento mais recente para o mais antigo.
+      final recentes = pacientes.values.toList()
+        ..sort((a, b) => b.inicio.compareTo(a.inicio));
+
+      setState(() {
+        _pacientesRecentes = recentes.take(3).toList();
+      });
+    } on AgendaException catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _erroPacientes = e.mensagem;
+      });
+    } catch (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _erroPacientes =
+            'Não foi possível carregar os pacientes recentes.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _carregandoPacientes = false;
+        });
+      }
+    }
+  }
+
   // Retorna somente os atendimentos do dia atual.
   List<Atendimento> get _atendimentosDeHoje {
     if (_dados == null) return [];
@@ -146,6 +223,34 @@ class _InicioPageState extends State<InicioPage>
 
     return '${dias[_hoje.weekday - 1]}, '
         '${_hoje.day} de ${meses[_hoje.month - 1]}';
+  }
+
+  // Formata a data do último atendimento.
+  String _formatarData(DateTime data) {
+    final dia = data.day.toString().padLeft(2, '0');
+    final mes = data.month.toString().padLeft(2, '0');
+
+    return '$dia/$mes/${data.year}';
+  }
+
+  // Gera as iniciais do nome do paciente.
+  String _iniciais(String nome) {
+    final partes = nome
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((parte) => parte.isNotEmpty)
+        .toList();
+
+    if (partes.isEmpty) return '?';
+
+    if (partes.length == 1) {
+      return partes.first.substring(
+        0,
+        1,
+      ).toUpperCase();
+    }
+
+    return '${partes.first[0]}${partes.last[0]}'.toUpperCase();
   }
 
   @override
@@ -391,72 +496,176 @@ class _InicioPageState extends State<InicioPage>
     BuildContext context,
     bool mobile,
   ) {
-    return _cartaoCabecalho(
-      mobile: mobile,
-      icone: Icons.people_outline,
-      titulo: 'Pacientes recentes',
-      textoBotao: 'Ver todos',
-      aoClicar: () => context.go('/historico'),
-    );
-  }
-
-  // Cabeçalho reutilizável dos cartões.
-  Widget _cartaoCabecalho({
-    required bool mobile,
-    required IconData icone,
-    required String titulo,
-    required String textoBotao,
-    required VoidCallback aoClicar,
-  }) {
     return Container(
       width: double.infinity,
       padding: EdgeInsets.all(mobile ? 16 : 24),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppColors.branco,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.borda),
       ),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
-        runSpacing: 12,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 12,
             children: [
-              Icon(
-                icone,
-                color: AppColors.marrom,
-                size: 28,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.people_outline,
+                    color: AppColors.marrom,
+                    size: 28,
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    'Pacientes recentes',
+                    style: TextStyle(
+                      color: AppColors.marrom,
+                      fontSize: mobile ? 20 : 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 12),
-              Text(
-                titulo,
-                style: TextStyle(
-                  color: AppColors.marrom,
-                  fontSize: mobile ? 20 : 24,
-                  fontWeight: FontWeight.bold,
+              TextButton.icon(
+                onPressed: () => context.go('/historico'),
+                icon: const Icon(Icons.arrow_forward, size: 18),
+                label: const Text('Ver todos'),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.marrom,
+                  backgroundColor: AppColors.verdeFundo,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
               ),
             ],
           ),
-          TextButton.icon(
-            onPressed: aoClicar,
-            icon: const Icon(Icons.arrow_forward, size: 18),
-            label: Text(textoBotao),
-            style: TextButton.styleFrom(
-              foregroundColor: AppColors.marrom,
-              backgroundColor: AppColors.verdeFundo,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 12,
+          const SizedBox(height: 18),
+          const Divider(color: AppColors.borda),
+          const SizedBox(height: 8),
+
+          if (_carregandoPacientes)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(
+                child: CircularProgressIndicator(),
               ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
+            )
+          else if (_erroPacientes != null)
+            _estadoPacientesVazio(
+              _erroPacientes!,
+              Icons.error_outline,
+              mostrarBotao: true,
+            )
+          else if (_pacientesRecentes.isEmpty)
+            _estadoPacientesVazio(
+              'Nenhum paciente encontrado nos últimos 90 dias.',
+              Icons.people_outline,
+            )
+          else
+            ...List.generate(
+              _pacientesRecentes.length,
+              (index) => _itemPaciente(
+                _pacientesRecentes[index],
+                index == _pacientesRecentes.length - 1,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // Item individual de paciente.
+  Widget _itemPaciente(Atendimento atendimento, bool ultimo) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 23,
+            backgroundColor: AppColors.verdeFundo,
+            child: Text(
+              _iniciais(atendimento.cliente),
+              style: const TextStyle(
+                color: AppColors.marrom,
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
               ),
             ),
           ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  atendimento.cliente,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.marrom,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Último atendimento: ${_formatarData(atendimento.inicio)}',
+                  style: const TextStyle(
+                    color: AppColors.cinza,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Estados de carregamento, erro e lista vazia dos pacientes.
+  Widget _estadoPacientesVazio(
+    String mensagem,
+    IconData icone, {
+    bool mostrarBotao = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 24),
+      child: Column(
+        children: [
+          Icon(
+            icone,
+            color: AppColors.cinza,
+            size: 32,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            mensagem,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.cinza,
+              fontSize: 13,
+            ),
+          ),
+          if (mostrarBotao) ...[
+            const SizedBox(height: 12),
+            TextButton.icon(
+              onPressed: _carregarPacientesRecentes,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Tentar novamente'),
+            ),
+          ],
         ],
       ),
     );
