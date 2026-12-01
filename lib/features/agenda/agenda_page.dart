@@ -222,7 +222,15 @@ class _AgendaPageState extends State<AgendaPage> {
   }
 
   Widget _titulo() {
-    return Row(
+    final estreito = MediaQuery.sizeOf(context).width < 600;
+
+    final botao = FilledButton.icon(
+      onPressed: _novaDisponibilidade,
+      icon: const Icon(Icons.add),
+      label: const Text('Horários disponíveis'),
+    );
+
+    final cabecalho = Row(
       children: [
         Container(
           padding: const EdgeInsets.all(10),
@@ -248,12 +256,21 @@ class _AgendaPageState extends State<AgendaPage> {
             ],
           ),
         ),
-        const SizedBox(width: 12),
-        FilledButton.icon(
-          onPressed: _novaDisponibilidade,
-          icon: const Icon(Icons.add),
-          label: const Text('Horários disponíveis'),
-        ),
+        if (!estreito) ...[
+          const SizedBox(width: 12),
+          botao,
+        ],
+      ],
+    );
+
+    if (!estreito) return cabecalho;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        cabecalho,
+        const SizedBox(height: 12),
+        botao,
       ],
     );
   }
